@@ -71,12 +71,17 @@ function resolveModel(model?: string): string {
   return candidate;
 }
 
-const BRING_TO_LIFE_MODELS = ["gemini-4-hydrogen", "gemini-3.1-pro-preview", "gemini-3-flash-preview"];
+const BRING_TO_LIFE_MODELS = ["gemini-4-hydrogen", "gemini-3-flash-preview", "gemini-2.5-flash"];
 
 function isTransientError(error: any): boolean {
   const status = Number(error?.status ?? error?.code ?? error?.error?.code);
   const msg = String(error?.message ?? "");
   return [429, 500, 503, 504].includes(status) || /UNAVAILABLE|high demand|overloaded|RESOURCE_EXHAUSTED/i.test(msg);
+}
+
+function isModelNotFound(error: any): boolean {
+  const status = Number(error?.status ?? error?.code ?? error?.error?.code);
+  return status === 404 || /NOT_FOUND|is not found/i.test(String(error?.message ?? ""));
 }
 
 async function generateWithFallback(ai: any, params: any, models: string[] = BRING_TO_LIFE_MODELS) {
@@ -87,6 +92,10 @@ async function generateWithFallback(ai: any, params: any, models: string[] = BRI
         return await ai.models.generateContent({ ...params, model });
       } catch (error: any) {
         lastError = error;
+        if (isModelNotFound(error)) {
+          console.warn(`[Backend] ${model} não encontrado, tentando o próximo modelo.`);
+          break;
+        }
         if (!isTransientError(error)) throw error;
         console.warn(`[Backend] ${model} indisponível (tentativa ${attempt + 1}), repetindo...`);
         await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt));
