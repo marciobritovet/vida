@@ -71,6 +71,31 @@ function resolveModel(model?: string): string {
   return candidate;
 }
 
+const BRING_TO_LIFE_MODELS = ["gemini-4-hydrogen", "gemini-3.1-pro-preview", "gemini-3-flash-preview"];
+
+function isTransientError(error: any): boolean {
+  const status = Number(error?.status ?? error?.code ?? error?.error?.code);
+  const msg = String(error?.message ?? "");
+  return [429, 500, 503, 504].includes(status) || /UNAVAILABLE|high demand|overloaded|RESOURCE_EXHAUSTED/i.test(msg);
+}
+
+async function generateWithFallback(ai: any, params: any, models: string[] = BRING_TO_LIFE_MODELS) {
+  let lastError: any;
+  for (const model of models) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        return await ai.models.generateContent({ ...params, model });
+      } catch (error: any) {
+        lastError = error;
+        if (!isTransientError(error)) throw error;
+        console.warn(`[Backend] ${model} indisponível (tentativa ${attempt + 1}), repetindo...`);
+        await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt));
+      }
+    }
+  }
+  throw lastError;
+}
+
 function serializeGenerateContentResponse(r: any) {
   return {
     candidates: r?.candidates,
@@ -254,8 +279,7 @@ Return ONLY the raw HTML code. Do not wrap it in markdown code blocks (\`\`\`htm
         }
       }
 
-      const response = await ai.models.generateContent({
-        model: "gemini-4-hydrogen",
+      const response = await generateWithFallback(ai, {
         contents: { parts },
         config: {
           systemInstruction: APP_SYSTEM_INSTRUCTION,
